@@ -1,4 +1,16 @@
-# Nix-AI
+# <p align="center"> Nix-AI</p>
+
+<p align="center"> >>> A freestanding AI agentic workspace. <<< </p>
+
+<p align="center">
+  <img src="screenshot_20261203_224049.png" alt="SharkOS pixel-art shark promo animation" width="720">
+</p>
+
+<p align="center">
+  <a href="https://github.com/mayshecry/nix-ai">Source code</a> ·
+  <a href="https://github.com/mayshecry/nix-ai/releases">Releases</a>
+</p>
+
 
 **A Linux terminal coding assistant by @mayshecry.** Chat with a local Ollama model or a hosted API, inspect what the model wants to do, and approve individual actions in your workspace. Nix-AI keeps the conversation in memory; it does not write a chat transcript.
 
