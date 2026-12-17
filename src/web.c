@@ -32,6 +32,7 @@ typedef struct {
   char token[96];
   char body[WEB_BODY_MAX + 1];
   size_t body_len;
+  bool loopback_client;
 } Request;
 
 static pthread_mutex_t web_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -46,6 +47,7 @@ static int web_listeners[WEB_LISTENERS_MAX];
 static size_t web_listener_count;
 static char web_hosts[WEB_LISTENERS_MAX][64];
 static int web_port = WEB_DEFAULT_PORT;
+static bool web_proxy_mode;
 static App *web_app;
 volatile sig_atomic_t web_cancel;
 bool web_mode;
@@ -186,30 +188,59 @@ static bool queue_job(int fd, const WebJob *job) {
   json_object_put(o);
   return true;
 }
-static bool valid_host(const char *host) {
+static bool proxy_host_syntax(const char *host) {
+  size_t n = strlen(host);
+  if (!n || n >= 128)
+    return false;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)host[i];
+    if (!isalnum(c) && !strchr(".-:[]", c))
+      return false;
+  }
+  return true;
+}
+static bool valid_host(Request *r) {
   for (size_t i = 0; i < web_listener_count; i++)
-    if (!strcmp(host, web_hosts[i]))
+    if (!strcmp(r->host, web_hosts[i]))
       return true;
   char loopback[64], localhost[64];
   snprintf(loopback, sizeof loopback, "127.0.0.1:%d", web_port);
   snprintf(localhost, sizeof localhost, "localhost:%d", web_port);
-  return !strcmp(host, loopback) || !strcmp(host, localhost);
+  if (!strcmp(r->host, loopback) || !strcmp(r->host, localhost))
+    return true;
+  return web_proxy_mode && r->loopback_client && proxy_host_syntax(r->host);
+}
+static bool safe_origin(const char *origin) {
+  const char *host = !strncmp(origin, "https://", 8) ? origin + 8
+                     : !strncmp(origin, "http://", 7) ? origin + 7
+                                                       : NULL;
+  if (!host || !*host)
+    return false;
+  for (const unsigned char *p = (const unsigned char *)host; *p; p++)
+    if (!isalnum(*p) && !strchr(".-:[]", *p))
+      return false;
+  return true;
 }
 static bool valid_origin(Request *r) {
-  if (!valid_host(r->host))
+  if (!valid_host(r))
     return false;
   if (!r->origin[0])
     return true;
   char expected[160];
   snprintf(expected, sizeof expected, "http://%s", r->host);
-  return !strcmp(r->origin, expected);
+  if (!strcmp(r->origin, expected))
+    return true;
+  snprintf(expected, sizeof expected, "https://%s", r->host);
+  if (!strcmp(r->origin, expected))
+    return true;
+  return web_proxy_mode && r->loopback_client && safe_origin(r->origin);
 }
 static bool authorized(Request *r) {
   return valid_origin(r) && !strcmp(r->token, web_token);
 }
 static void handle(Request *r) {
   if (!strcmp(r->method, "GET") && !strcmp(r->path, "/")) {
-    if (!valid_host(r->host)) {
+    if (!valid_host(r)) {
       error_reply(r->fd, 403, "Forbidden");
       return;
     }
@@ -601,6 +632,25 @@ static bool add_web_listener(uint32_t ip) {
 static bool is_ula_ipv6(const struct in6_addr *addr) {
   return (addr->s6_addr[0] & 0xfe) == 0xfc;
 }
+static bool peer_is_loopback(int fd) {
+  struct sockaddr_storage peer;
+  socklen_t len = sizeof peer;
+  if (getpeername(fd, (struct sockaddr *)&peer, &len))
+    return false;
+  if (peer.ss_family == AF_INET)
+    return (ntohl(((struct sockaddr_in *)&peer)->sin_addr.s_addr) >> 24) == 127;
+  if (peer.ss_family == AF_INET6) {
+    const struct in6_addr *ip = &((struct sockaddr_in6 *)&peer)->sin6_addr;
+    if (IN6_IS_ADDR_LOOPBACK(ip))
+      return true;
+    if (IN6_IS_ADDR_V4MAPPED(ip)) {
+      uint32_t v4;
+      memcpy(&v4, &ip->s6_addr[12], sizeof v4);
+      return (ntohl(v4) >> 24) == 127;
+    }
+  }
+  return false;
+}
 static bool peer_is_local_lan(int fd) {
   struct sockaddr_storage peer;
   socklen_t len = sizeof peer;
@@ -695,6 +745,8 @@ int web_session(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--web-port") && i + 1 < argc)
       web_port = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--web-proxy") || !strcmp(argv[i], "--cloudflare-tunnel"))
+      web_proxy_mode = true;
     else if (!strcmp(argv[i], "--model") && i + 1 < argc)
       snprintf(app.ollama.model, sizeof app.ollama.model, "%s", argv[++i]);
     else if (!strcmp(argv[i], "--port") && i + 1 < argc)
@@ -761,6 +813,8 @@ int web_session(int argc, char **argv) {
   puts("Access code (required in browser):");
   puts(web_token);
   printf("SSH tunnel example: ssh -L %d:127.0.0.1:%d user@host\n", web_port, web_port);
+  if (web_proxy_mode)
+    puts("Loopback proxy mode enabled. Protect public tunnels with an identity/access policy.");
   fflush(stdout);
   while (!web_stopping) {
     struct pollfd ready[WEB_LISTENERS_MAX];
@@ -788,7 +842,7 @@ int web_session(int argc, char **argv) {
       }
       struct timeval timeout = {.tv_sec = 5};
       setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
-      Request req = {.fd = fd};
+      Request req = {.fd = fd, .loopback_client = peer_is_loopback(fd)};
       if (receive_request(fd, &req))
         handle(&req);
       else

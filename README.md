@@ -27,7 +27,18 @@ Extract the source bundle, then run `./nix-ai`. The launcher reuses `nix-ai.bin`
 
 Run `./nix-ai --webserver` to start the browser interface instead of the terminal UI. It serves the Nix-AI dark/teal interface on port `8765` and prints the loopback and private LAN URLs to use; choose another port with `--web-port PORT`. The page supports chat, provider/model selection, workspace selection, encrypted-vault unlock/create and key storage, streaming local replies, and one-time approval prompts for local actions.
 
-The listener binds only to loopback and detected **private LAN addresses** (RFC 1918/shared/link-local IPv4 or IPv6 ULA); it does not bind to public interface addresses or wildcard `0.0.0.0`. It also rejects connections whose source address is not loopback or a private/link-local range. Nix-AI prints the reachable URLs and a random per-run access code; enter that code in the browser before using the UI. If no private LAN address is available, only loopback is served. The transport is plain HTTP, so use this only on a trusted LAN or use the SSH tunnel below on untrusted networks. Do not configure router port-forwarding or expose it through a reverse proxy; some routers rewrite forwarded source addresses, which can defeat source-address filtering. To use the browser from your laptop while Nix-AI runs remotely, forward the port over SSH from a second local terminal:
+The listener binds only to loopback and detected **private LAN addresses** (RFC 1918/shared/link-local IPv4 or IPv6 ULA); it does not bind to public interface addresses or wildcard `0.0.0.0`. It also rejects connections whose source address is not loopback or a private/link-local range. Nix-AI prints the reachable URLs and a random per-run access code; enter that code in the browser before using the UI. If no private LAN address is available, only loopback is served. The transport is plain HTTP, so use this only on a trusted LAN or use the SSH tunnel below on untrusted networks. Don’t configure router port-forwarding; some routers rewrite forwarded source addresses, which can defeat source-address filtering.
+
+For an explicit **Cloudflare Tunnel** (which makes the app reachable through your Cloudflare hostname), opt into trusted loopback-proxy headers:
+
+```sh
+./nix-ai --webserver --web-proxy
+cloudflared tunnel --url http://127.0.0.1:8765
+```
+
+Open the `trycloudflare.com` URL printed by `cloudflared`, then enter Nix-AI’s access code. `--web-proxy` accepts the tunnel’s public Host/HTTPS Origin only from a loopback connection; it does not open a public listener. A Cloudflare Tunnel is still public ingress by design, so configure **Cloudflare Access** (or an equivalent identity policy) and keep the Nix-AI access code private. Do not use `--web-proxy` with an untrusted local proxy.
+
+To use the browser from your laptop while Nix-AI runs remotely without publishing a tunnel, forward the port over SSH from a second local terminal:
 
 ```sh
 ssh -L 8765:127.0.0.1:8765 user@host

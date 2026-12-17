@@ -234,7 +234,8 @@ void print_help(const char *prog) {
          prog);
   printf("  Default model: %s\n", DEFAULT_MODEL);
   printf("  --webserver starts the browser UI instead of the terminal UI; listens on "
-         "loopback and private LAN IPs, default port 8765. --web-port PORT changes it.\n");
+         "loopback/private LAN IPs, default port 8765. --web-port PORT changes it.\n");
+  printf("  --web-proxy trusts proxy host/origin headers from loopback (e.g. Cloudflare Tunnel).\n");
   printf("  Auto: reuse active ollama.service on loopback, otherwise start private Ollama. "
          "--private-server skips detection; --external-server uses your own endpoint.\n");
   printf("  Env: OLLAMA_MODEL OLLAMA_HOST OLLAMA_PORT\n");
