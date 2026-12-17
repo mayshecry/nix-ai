@@ -33,6 +33,7 @@ typedef struct {
   char body[WEB_BODY_MAX + 1];
   size_t body_len;
   bool loopback_client;
+  bool local_lan_client;
 } Request;
 
 static pthread_mutex_t web_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -208,7 +209,7 @@ static bool valid_host(Request *r) {
   snprintf(localhost, sizeof localhost, "localhost:%d", web_port);
   if (!strcmp(r->host, loopback) || !strcmp(r->host, localhost))
     return true;
-  return web_proxy_mode && r->loopback_client && proxy_host_syntax(r->host);
+  return web_proxy_mode && r->local_lan_client && proxy_host_syntax(r->host);
 }
 static bool safe_origin(const char *origin) {
   const char *host = !strncmp(origin, "https://", 8) ? origin + 8
@@ -233,7 +234,7 @@ static bool valid_origin(Request *r) {
   snprintf(expected, sizeof expected, "https://%s", r->host);
   if (!strcmp(r->origin, expected))
     return true;
-  return web_proxy_mode && r->loopback_client && safe_origin(r->origin);
+  return web_proxy_mode && r->local_lan_client && safe_origin(r->origin);
 }
 static bool authorized(Request *r) {
   return valid_origin(r) && !strcmp(r->token, web_token);
@@ -814,7 +815,7 @@ int web_session(int argc, char **argv) {
   puts(web_token);
   printf("SSH tunnel example: ssh -L %d:127.0.0.1:%d user@host\n", web_port, web_port);
   if (web_proxy_mode)
-    puts("Loopback proxy mode enabled. Protect public tunnels with an identity/access policy.");
+    puts("Private-peer proxy mode enabled. Protect public tunnels with an identity/access policy.");
   fflush(stdout);
   while (!web_stopping) {
     struct pollfd ready[WEB_LISTENERS_MAX];
@@ -842,7 +843,10 @@ int web_session(int argc, char **argv) {
       }
       struct timeval timeout = {.tv_sec = 5};
       setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
-      Request req = {.fd = fd, .loopback_client = peer_is_loopback(fd)};
+      bool local_peer = peer_is_local_lan(fd);
+      Request req = {.fd = fd,
+                     .loopback_client = peer_is_loopback(fd),
+                     .local_lan_client = local_peer};
       if (receive_request(fd, &req))
         handle(&req);
       else

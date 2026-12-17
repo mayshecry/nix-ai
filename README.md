@@ -36,7 +36,7 @@ For an explicit **Cloudflare Tunnel** (which makes the app reachable through you
 cloudflared tunnel --url http://127.0.0.1:8765
 ```
 
-Open the `trycloudflare.com` URL printed by `cloudflared`, then enter Nix-AI’s access code. `--web-proxy` accepts the tunnel’s public Host/HTTPS Origin only from a loopback connection; it does not open a public listener. A Cloudflare Tunnel is still public ingress by design, so configure **Cloudflare Access** (or an equivalent identity policy) and keep the Nix-AI access code private. Do not use `--web-proxy` with an untrusted local proxy.
+Open the `trycloudflare.com` URL printed by `cloudflared`, then enter Nix-AI’s access code. `--web-proxy` accepts the tunnel’s public Host/HTTPS Origin only from a loopback or private-LAN connection; it does not open a public listener. A Cloudflare Tunnel is still public ingress by design, so configure **Cloudflare Access** (or an equivalent identity policy) and keep the Nix-AI access code private. Do not use `--web-proxy` with an untrusted local proxy.
 
 To use the browser from your laptop while Nix-AI runs remotely without publishing a tunnel, forward the port over SSH from a second local terminal:
 
