@@ -1,7 +1,9 @@
 #include "app.h"
 #include <locale.h>
 #include <sys/mman.h>
+#if defined(__linux__)
 #include <sys/prctl.h>
+#endif
 char *selected_model;
 bool no_local;
 static volatile sig_atomic_t expired, stopped;
@@ -19,11 +21,13 @@ int main(int argc, char **argv) {
     return debug_web_cli(argc, argv);
   }
   unsigned seconds = 0;
-  bool external = false, force_private = false, cloud = false;
+  bool external = false, force_private = false, cloud = false, webserver = false;
   int port = getenv("OLLAMA_PORT") ? atoi(getenv("OLLAMA_PORT")) : DEFAULT_PORT;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--cloud"))
       cloud = true;
+    if (!strcmp(argv[i], "--webserver"))
+      webserver = true;
     if (!strcmp(argv[i], "--private-server"))
       force_private = true;
     if (!strcmp(argv[i], "--port") && i + 1 < argc)
@@ -41,8 +45,14 @@ int main(int argc, char **argv) {
     }
   }
   struct termios saved;
-  if (!isatty(1) || tcgetattr(0, &saved)) {
-    fputs("An interactive terminal is required.\n", stderr);
+  if (!webserver && (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO) ||
+                     tcgetattr(STDIN_FILENO, &saved))) {
+    if (getenv("SSH_TTY") || getenv("SSH_CONNECTION"))
+      fputs("Nix-AI needs an interactive SSH terminal. Reconnect with `ssh -t` "
+            "(or `ssh -tt` if your client still does not allocate a PTY).\n",
+            stderr);
+    else
+      fputs("An interactive terminal is required; run from a terminal, not a pipe.\n", stderr);
     return 1;
   }
   struct rlimit limit = {0, 0};
@@ -67,18 +77,20 @@ int main(int argc, char **argv) {
   if (!files_init() || selected_model == MAP_FAILED)
     return 1;
   if (!cloud) {
-    fputs("Nix-AI · Getting Ollama ready — checking the local server…", stdout);
+    fputs(webserver ? "Nix-AI · Starting browser server…\n"
+                    : "Nix-AI · Getting Ollama ready — checking the local server…",
+          stdout);
     fflush(stdout);
   }
   bool reuse = !external && !force_private && service_detect(port);
   pid_t server = external || reuse ? 0 : private_start();
-  if (!cloud) {
+  if (!cloud && !webserver) {
     fputs("\r\033[2K", stdout);
     fflush(stdout);
   }
   if (server < 0) {
-    fputs("Private Ollama failed to start. Check that ollama is on PATH and /proc is "
-          "accessible. No external fallback.\n",
+    fputs("Private Ollama failed to start. Check that ollama is on PATH and its loopback "
+          "API can be verified. No external fallback.\n",
           stderr);
     if (force_private)
       return 1;
@@ -93,8 +105,10 @@ int main(int argc, char **argv) {
       return 1;
     }
     if (!child) {
+#if defined(__linux__)
       prctl(PR_SET_DUMPABLE, 0);
       (void)mlockall(MCL_CURRENT | MCL_ONFAULT);
+#endif
       umask(077);
       sigprocmask(SIG_SETMASK, &old, NULL);
       signal(SIGPIPE, SIG_IGN);
@@ -102,7 +116,7 @@ int main(int argc, char **argv) {
         fputs("Selected workspace moved or unavailable; restart to choose another.\n", stderr);
         return 1;
       }
-      return session(argc, argv);
+      return webserver ? web_session(argc, argv) : session(argc, argv);
     }
     alarm(seconds);
     int status = 0;
@@ -123,8 +137,9 @@ int main(int argc, char **argv) {
       kill(child, SIGKILL);
       waitpid(child, &status, 0);
     }
-    tcsetattr(0, TCSAFLUSH, &saved);
-    if (expired || stopped || WIFSIGNALED(status)) {
+    if (!webserver)
+      tcsetattr(0, TCSAFLUSH, &saved);
+    if (!webserver && (expired || stopped || WIFSIGNALED(status))) {
       const char reset[] =
           "\033[?7h\033[?25h\033[?1000l\033[?1006l\x1b[0m\x1b[2J\x1b[H\x1b[?1049l";
       (void)write(1, reset, sizeof reset - 1);

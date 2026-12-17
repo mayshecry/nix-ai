@@ -1,4 +1,7 @@
 #pragma once
+#if defined(__MSYS__) && !defined(NIX_WINDOWS)
+#define NIX_WINDOWS 1
+#endif
 #define _GNU_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
@@ -22,6 +25,12 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0
+#endif
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 #define DEFAULT_MODEL "llama2-uncensored:7b"
 #define DEFAULT_HOST "localhost"
 #define DEFAULT_PORT 11434
@@ -108,6 +117,7 @@ extern volatile sig_atomic_t g_winch;
 char *xstrdup(const char *s);
 void *xrealloc(void *p, size_t n);
 void secure_wipe(void *p, size_t n);
+int cloexec_pipe(int fd[2]);
 int64_t now_ms(void);
 void buf_init(Buffer *b);
 void buf_append_n(Buffer *b, const char *s, size_t n);
@@ -131,6 +141,12 @@ void term_init(Term *t);
 void term_size(Term *t);
 void term_restore(Term *t);
 void render(App *app);
+extern bool web_mode;
+extern volatile sig_atomic_t web_cancel;
+void web_publish(App *app);
+bool web_approve(const char *proposal);
+void web_command_log(const char *data, size_t len, bool done);
+int web_session(int argc, char **argv);
 bool ollama_chat(App *app, Buffer *out);
 bool check_conn(App *app);
 void print_help(const char *prog);
@@ -172,6 +188,13 @@ bool device_recover(int, unsigned char[32]);
 bool vault_auto(char[5][1024]);
 const char *vault_device(bool);
 bool cloud_auto(void);
+const char *cloud_web_unlock(const char *pass, const char *confirm, bool create);
+const char *cloud_web_set_key(const char *provider, const char *key, bool save);
+void cloud_web_lock(void);
+bool cloud_web_vault_unlocked(void);
+const char *vault_open_pass(char keys[5][1024], bool create, const char *pass,
+                            const char *confirm);
+bool vault_is_unlocked(void);
 
 void project_map(int fd, Buffer *out);
 const char *workspace_path(void);

@@ -104,8 +104,10 @@ static void show_lookup(History *hist, size_t prior, const char *text) {
 }
 
 int debug_web_cli(int argc, char **argv) {
-  if (argc < 3 || argc > 4 || !isatty(0)) {
-    fputs("Usage (interactive terminal): nix-ai --debug-web MODEL [QUESTION]\n", stderr);
+  if (argc < 3 || argc > 4 || !isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+    fputs("Usage (interactive terminal; use ssh -t for SSH): "
+          "nix-ai --debug-web MODEL [QUESTION]\n",
+          stderr);
     return 2;
   }
   App app = {0};
@@ -231,6 +233,8 @@ void print_help(const char *prog) {
          "SECONDS]\n",
          prog);
   printf("  Default model: %s\n", DEFAULT_MODEL);
+  printf("  --webserver starts the browser UI instead of the terminal UI; listens on "
+         "loopback and private LAN IPs, default port 8765. --web-port PORT changes it.\n");
   printf("  Auto: reuse active ollama.service on loopback, otherwise start private Ollama. "
          "--private-server skips detection; --external-server uses your own endpoint.\n");
   printf("  Env: OLLAMA_MODEL OLLAMA_HOST OLLAMA_PORT\n");

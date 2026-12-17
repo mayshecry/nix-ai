@@ -2,6 +2,7 @@
 
 int service_port;
 
+#if !defined(NIX_WINDOWS)
 static bool active(bool user) {
   pid_t pid = fork();
   if (pid < 0)
@@ -30,6 +31,7 @@ static bool active(bool user) {
       return false;
   return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
+#endif
 
 static bool api_ready(int port) {
   int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -69,8 +71,15 @@ static bool api_ready(int port) {
 }
 
 bool service_detect(int port) {
-  if (port < 1 || port > 65535 || (!active(false) && !active(true)) || !api_ready(port))
+  if (port < 1 || port > 65535)
     return false;
+#if defined(NIX_WINDOWS)
+  if (!api_ready(port))
+    return false;
+#else
+  if ((!active(false) && !active(true)) || !api_ready(port))
+    return false;
+#endif
   service_port = port;
   return true;
 }

@@ -93,6 +93,11 @@ static int progress(void *ctx, curl_off_t d, curl_off_t n, curl_off_t u, curl_of
     render(app);
   }
   unsigned char c;
+  if (web_mode) {
+    if (web_cancel)
+      app->cancel = true;
+    return app->cancel;
+  }
   if (read(0, &c, 1) == 1) {
     if (c == 3 || c == 4)
       app->quit = true;
@@ -265,4 +270,31 @@ int cloud_catalog(int id, Buffer *reply) {
 
 bool cloud_auto(void) {
   return vault_auto(keys);
+}
+const char *cloud_web_unlock(const char *pass, const char *confirm, bool create) {
+  const char *err = vault_open_pass(keys, create, pass, confirm);
+  return err ? err : "Vault unlocked";
+}
+const char *cloud_web_set_key(const char *provider, const char *key, bool save) {
+  int id = provider_id(provider);
+  if (id < 1 || !key || !*key || strlen(key) >= sizeof keys[0] ||
+      strspn(key,
+             "!\\\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") != strlen(key))
+    return "Invalid provider or API key";
+  char previous[1024];
+  memcpy(previous, keys[id], sizeof previous);
+  snprintf(keys[id], sizeof keys[id], "%s", key);
+  if (save && !vault_save(keys)) {
+    memcpy(keys[id], previous, sizeof previous);
+    secure_wipe(previous, sizeof previous);
+    return "Could not save key; unlock or create the encrypted vault first";
+  }
+  secure_wipe(previous, sizeof previous);
+  return save ? "Key saved in encrypted vault" : "Key set in memory for this session";
+}
+void cloud_web_lock(void) {
+  cloud_cleanup();
+}
+bool cloud_web_vault_unlocked(void) {
+  return vault_is_unlocked();
 }

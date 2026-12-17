@@ -75,7 +75,8 @@ static bool crypt_box(Box *b, char *plain, bool encrypt) {
   EVP_CIPHER_CTX_free(ctx);
   return ok;
 }
-static const char *open_mode(char keys[5][1024], bool create, bool automatic) {
+static const char *open_mode(char keys[5][1024], bool create, bool automatic,
+                             const char *pass_input, const char *confirm_input) {
   if (unlocked)
     return NULL;
   const char *error =
@@ -119,14 +120,25 @@ static const char *open_mode(char keys[5][1024], bool create, bool automatic) {
     if (!exists || !device_recover(dirfd_v, derived))
       goto fail;
   } else {
-    if (!hidden_input(exists ? "Unlock vault: passphrase"
-                             : "Create vault: new passphrase (at least 12 characters)",
-                      pass, sizeof pass))
+    if (pass_input) {
+      if (strlen(pass_input) >= sizeof pass)
+        goto fail;
+      snprintf(pass, sizeof pass, "%s", pass_input);
+    } else if (!hidden_input(exists ? "Unlock vault: passphrase"
+                                    : "Create vault: new passphrase (at least 12 characters)",
+                             pass, sizeof pass))
       goto fail;
-    if (!exists &&
-        (strlen(pass) < 12 || !hidden_input("Confirm new passphrase", again, sizeof again) ||
-         strcmp(again, pass)))
-      goto fail;
+    if (!exists) {
+      bool confirmed = false;
+      if (confirm_input) {
+        if (strlen(confirm_input) < sizeof again)
+          snprintf(again, sizeof again, "%s", confirm_input);
+        confirmed = strlen(confirm_input) < sizeof again;
+      } else
+        confirmed = hidden_input("Confirm new passphrase", again, sizeof again);
+      if (strlen(pass) < 12 || !confirmed || strcmp(again, pass))
+        goto fail;
+    }
     if (EVP_PBE_scrypt(pass, strlen(pass), salt, 16, 32768, 8, 1, 64ULL * 1024 * 1024, derived,
                        32) != 1)
       goto fail;
@@ -172,18 +184,30 @@ bool vault_save(char keys[5][1024]) {
 }
 
 const char *vault_open(char keys[5][1024], bool create) {
-  return open_mode(keys, create, false);
+  return open_mode(keys, create, false, NULL, NULL);
+}
+const char *vault_open_pass(char keys[5][1024], bool create, const char *pass,
+                            const char *confirm) {
+  return open_mode(keys, create, false, pass, confirm);
 }
 bool vault_auto(char keys[5][1024]) {
-  return !open_mode(keys, false, true);
+  return !open_mode(keys, false, true, NULL, NULL);
+}
+bool vault_is_unlocked(void) {
+  return unlocked;
 }
 const char *vault_device(bool enable) {
   if (!unlocked)
     return "Unlock the vault with /unlock first";
-  if (enable)
+  if (enable) {
+#if defined(NIX_WINDOWS)
+    return "Device auto-unlock is unsupported on Windows; passphrase unlock remains available";
+#else
     return device_enroll(dirfd_v, derived) ? "Device auto-unlock enabled"
                                            : "Enrollment failed: user-scoped TPM2 sealing "
                                              "unavailable. Passphrase still works.";
+#endif
+  }
   return (!unlinkat(dirfd_v, "device.cred", 0) || errno == ENOENT) && !fsync(dirfd_v)
              ? "Device auto-unlock disabled"
              : "Could not remove device credential";

@@ -553,6 +553,10 @@ static void caption(Buffer *b, int y, int x, const char *label, const char *valu
 }
 
 void render(App *app) {
+  if (web_mode) {
+    web_publish(app);
+    return;
+  }
   if (app->debug_web)
     return;
   term_size(&app->term);
@@ -622,7 +626,11 @@ void render(App *app) {
   int pad = cols >= 55 ? 4 : 2;
   const char *server = app->provider  ? provider_name(app->provider)
                        : private_port ? "private server"
+#if defined(NIX_WINDOWS)
+                       : service_port ? "existing local server"
+#else
                        : service_port ? "systemd (service logging)"
+#endif
                                       : "external server";
   int64_t remain = app->wipe_deadline - now_ms();
   char timer[48];

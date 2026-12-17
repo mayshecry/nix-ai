@@ -12,7 +12,7 @@
 </p>
 
 
-**A Linux terminal coding assistant by @mayshecry.** Chat with a local Ollama model or a hosted API, inspect what the model wants to do, and approve individual actions in your workspace. Nix-AI keeps the conversation in memory; it does not write a chat transcript.
+**A terminal coding assistant by @mayshecry for Linux and Windows (MSYS2).** Chat with a local Ollama model or a hosted API, inspect what the model wants to do, and approve individual actions in your workspace. Nix-AI keeps the conversation in memory; it does not write a chat transcript.
 
 ## Build and run
 
@@ -21,7 +21,41 @@ Extract the source bundle, then run `./nix-ai`. The launcher reuses `nix-ai.bin`
 **Choose a backend:**
 
 - **Local:** Install Ollama and pull a model, for example `ollama pull llama2-uncensored:7b` (the default). Type `/model` to select another installed tag. Nix-AI calls Ollama’s HTTP API; it does not embed llama.cpp or vLLM.
-- **Cloud:** No Ollama installation or launch flag is required. Type `/key oneprovider` (or `openai`, `anthropic`, or `deepseek`), create or unlock the vault, and paste the key **at the hidden prompt**. Type `/model`, search by name, then press Enter. Switching to a different provider starts a fresh chat; earlier messages are not uploaded to it.
+- **Cloud:** No Ollama installation or launch flag is required. In the terminal UI, type `/key oneprovider` (or `openai`, `anthropic`, or `deepseek`), create or unlock the vault, and paste the key **at the hidden prompt**. In the browser UI, use **Settings** to unlock/create the vault, enter a key, and select a provider/model. Switching to a different provider starts a fresh chat; earlier messages are not uploaded to it.
+
+## Browser UI
+
+Run `./nix-ai --webserver` to start the browser interface instead of the terminal UI. It serves the Nix-AI dark/teal interface on port `8765` and prints the loopback and private LAN URLs to use; choose another port with `--web-port PORT`. The page supports chat, provider/model selection, workspace selection, encrypted-vault unlock/create and key storage, streaming local replies, and one-time approval prompts for local actions.
+
+The listener binds only to loopback and detected **private LAN addresses** (RFC 1918/shared/link-local IPv4 or IPv6 ULA); it does not bind to public interface addresses or wildcard `0.0.0.0`. It also rejects connections whose source address is not loopback or a private/link-local range. Nix-AI prints the reachable URLs and a random per-run access code; enter that code in the browser before using the UI. If no private LAN address is available, only loopback is served. The transport is plain HTTP, so use this only on a trusted LAN or use the SSH tunnel below on untrusted networks. Do not configure router port-forwarding or expose it through a reverse proxy; some routers rewrite forwarded source addresses, which can defeat source-address filtering. To use the browser from your laptop while Nix-AI runs remotely, forward the port over SSH from a second local terminal:
+
+```sh
+ssh -L 8765:127.0.0.1:8765 user@host
+```
+
+Then open `http://127.0.0.1:8765` on your laptop. Stop the server with Ctrl+C in the SSH terminal. Chat remains in RAM and is cleared at shutdown.
+
+## SSH terminals
+
+Nix-AI’s interactive interface works over an SSH pseudo-terminal (PTY), including remote resize and key input. Start a normal interactive SSH shell, or force PTY allocation when running it as a remote command:
+
+```sh
+ssh -t user@host 'cd /path/to/project && ./nix-ai'
+```
+
+If your SSH client or server does not allocate a PTY automatically, use `ssh -tt`. Do not pipe or redirect the interactive session; it needs a terminal on both stdin and stdout. The program restores the remote terminal settings on normal exit and handles disconnect/termination cleanup through its supervisor. Run the Ollama endpoint on the remote host or configure the remote session to reach an allowed loopback endpoint; the default local endpoint is `127.0.0.1:11434`.
+
+## Windows (MSYS2)
+
+The Windows port currently targets the **MSYS2 MSYS shell/runtime** (POSIX compatibility layer), not a standalone native-MinGW executable. Install MSYS2, open the **MSYS** terminal (not UCRT64/MinGW), install the toolchain and libraries, then build from the repository:
+
+```sh
+pacman -S --needed base-devel gcc make pkgconf libcurl-devel json-c-devel openssl-devel libxml2-devel git
+make windows-msys2
+./nix-ai.exe
+```
+
+Run Nix-AI inside that MSYS terminal so its POSIX terminal/process environment is present. It can reuse a reachable local Ollama API on the configured port or start `ollama serve` from `PATH`; cloud providers and the encrypted passphrase vault work as on Linux. Windows currently does **not** provide the systemd service detector or TPM-backed device auto-unlock (`/device enable` reports unsupported). The MSYS2 application binary depends on the MSYS2 runtime and libraries and is not yet a self-contained `.exe` suitable for a clean Windows machine.
 
 ## Your first approved action
 
@@ -38,7 +72,7 @@ Extract the source bundle, then run `./nix-ai`. The launcher reuses `nix-ai.bin`
 | Create a file | One **new** file, mode `0600`. The reviewed contents are published without overwriting an existing file. |
 | Run a command | Any installed executable on the absolute directories of your `PATH`, or an explicit executable path, with quoted arguments. Every invocation has a fresh approval screen showing its executable, arguments and working directory. Esc cancels; the foreground runner times out after two minutes. Output is shown locally; the model receives the receipt, not the output. |
 
-The built-in file creation tool does not edit or delete existing files. **Approved commands are not sandboxed:** they run as your OS user and can modify or delete files outside the workspace, access the network, or start subprocesses. Review scripts, interpreters and build targets before approving: one approval covers the behavior of that program, not each child it starts. There is no always-allow mode. Commands are non-interactive, use no shell expansion, and receive only `PATH` and `LC_ALL`. Standalone shell built-ins, pipelines and redirects are not interpreted by `/run`. Paths may be relative or absolute **inside** the workspace. Hidden components, `..`, and symlinked parent directories are rejected. File creation requires Linux `/proc` and a filesystem supporting `O_TMPFILE`. Approval is permission to write, not a guarantee that generated code is safe to run.
+The built-in file creation tool does not edit or delete existing files. **Approved commands are not sandboxed:** they run as your OS user and can modify or delete files outside the workspace, access the network, or start subprocesses. Review scripts, interpreters and build targets before approving: one approval covers the behavior of that program, not each child it starts. There is no always-allow mode. Commands are non-interactive, use no shell expansion, and receive only `PATH` and `LC_ALL`. Standalone shell built-ins, pipelines and redirects are not interpreted by `/run`. Paths may be relative or absolute **inside** the workspace. Hidden components, `..`, and symlinked parent directories are rejected. File creation uses a private temporary file in the selected workspace and publishes it without overwriting an existing file. Approval is permission to write, not a guarantee that generated code is safe to run.
 
 Generated code defaults to no comments or Python docstrings unless you request them. This is a model instruction, not a filter that strips strings from source files.
 

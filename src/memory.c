@@ -21,6 +21,21 @@ char *xstrdup(const char *s) {
   memcpy(p, s, n + 1);
   return p;
 }
+int cloexec_pipe(int fd[2]) {
+  if (pipe(fd))
+    return -1;
+  for (int i = 0; i < 2; i++) {
+    int flags = fcntl(fd[i], F_GETFD);
+    if (flags < 0 || fcntl(fd[i], F_SETFD, flags | FD_CLOEXEC) < 0) {
+      int saved = errno;
+      close(fd[0]);
+      close(fd[1]);
+      errno = saved;
+      return -1;
+    }
+  }
+  return 0;
+}
 void secure_wipe(void *p, size_t n) {
   if (!p)
     return;

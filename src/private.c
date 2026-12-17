@@ -1,6 +1,8 @@
 #include "app.h"
 #include <dirent.h>
+#if defined(__linux__)
 #include <sys/prctl.h>
+#endif
 
 int private_port;
 
@@ -19,6 +21,31 @@ static int unused_port(void) {
 }
 
 static bool owns_listener(pid_t pid, int port) {
+#if defined(NIX_WINDOWS)
+  int status = 0;
+  if (waitpid(pid, &status, WNOHANG) != 0)
+    return false;
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+    return false;
+  struct timeval timeout = {.tv_usec = 300000};
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
+  struct sockaddr_in addr = {.sin_family = AF_INET,
+                             .sin_port = htons((uint16_t)port),
+                             .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  bool ok = false;
+  if (!connect(fd, (struct sockaddr *)&addr, sizeof addr)) {
+    const char req[] = "GET /api/version HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    if (send(fd, req, sizeof req - 1, 0) > 0) {
+      char response[1024] = {0};
+      ssize_t n = recv(fd, response, sizeof response - 1, 0);
+      ok = n > 0 && strstr(response, "HTTP/1.") && strstr(response, "\"version\"");
+    }
+  }
+  close(fd);
+  return ok;
+#else
   FILE *table = fopen("/proc/net/tcp", "re");
   if (!table)
     return false;
@@ -57,6 +84,7 @@ static bool owns_listener(pid_t pid, int port) {
   }
   closedir(dir);
   return found;
+#endif
 }
 
 void private_stop(pid_t pid) {
@@ -74,8 +102,13 @@ pid_t private_start(void) {
     return -1;
   pid_t owner = getpid(), pid = fork();
   if (!pid) {
+#if defined(__linux__)
     if (setpgid(0, 0) || prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner)
       _exit(126);
+#else
+    if (setpgid(0, 0) || getppid() != owner)
+      _exit(126);
+#endif
     int fd = open("/dev/null", O_RDWR);
     for (int i = 0; i < 3; i++)
       if (fd < 0 || dup2(fd, i) < 0)

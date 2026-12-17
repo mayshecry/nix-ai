@@ -49,15 +49,9 @@ static bool choose(int fd) {
   struct stat st;
   if (fstat(fd, &st))
     return false;
-  char link[64];
-  snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
   int i = 1 - state->index;
   Root *r = &state->root[i];
-  ssize_t n = readlink(link, r->path, sizeof r->path - 1);
-  if (n < 1 || n == (ssize_t)sizeof r->path - 1)
-    return false;
-  r->path[n] = 0;
-  if (fchdir(fd))
+  if (fchdir(fd) || !getcwd(r->path, sizeof r->path))
     return false;
   r->dev = st.st_dev;
   r->ino = st.st_ino;
@@ -173,14 +167,13 @@ bool files_open(App *app, const char *arg) {
       if (cursor > count)
         cursor = count;
       size_t first = cursor / rows * rows;
-      char id[64], path[PATH_MAX];
-      snprintf(id, sizeof id, "/proc/self/fd/%d", fd);
-      ssize_t n = readlink(id, path, sizeof path);
+      char path[PATH_MAX];
+      char *cwd = getcwd(path, sizeof path);
       fputs(T_SURFACE "\033[2J\033[H" T_BADGE " N " T_SURFACE "  Workspace browser\n\n" T_MINT
                       "  ",
             stdout);
-      if (n > 0)
-        literal(path, (size_t)n, width - 3);
+      if (cwd)
+        literal(path, strlen(path), width - 3);
       printf("\n" T_MUTED "  %zu entries · local only\n\n", count);
       for (size_t i = first; i <= count && i < first + rows; i++) {
         const char *name = i ? entries[i - 1].name : "..";

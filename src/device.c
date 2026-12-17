@@ -1,4 +1,16 @@
 #include "app.h"
+#if defined(NIX_WINDOWS)
+bool device_recover(int dir, unsigned char key[32]) {
+  (void)dir;
+  (void)key;
+  return false;
+}
+bool device_enroll(int dir, const unsigned char key[32]) {
+  (void)dir;
+  (void)key;
+  return false;
+}
+#else
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <sys/prctl.h>
@@ -62,7 +74,7 @@ static bool recover(int fd, unsigned char key[32]) {
   if (!bound_header(fd) || lseek(fd, 0, SEEK_SET) < 0)
     return false;
   int p[2];
-  if (pipe2(p, O_CLOEXEC))
+  if (cloexec_pipe(p))
     return false;
   bool ok = helper(fd, p[1], false);
   close(p[1]);
@@ -87,7 +99,7 @@ bool device_recover(int dir, unsigned char key[32]) {
 
 bool device_enroll(int dir, const unsigned char key[32]) {
   int p[2];
-  if (pipe2(p, O_CLOEXEC))
+  if (cloexec_pipe(p))
     return false;
   bool ok = write(p[1], key, 32) == 32;
   close(p[1]);
@@ -108,3 +120,5 @@ bool device_enroll(int dir, const unsigned char key[32]) {
   unlinkat(dir, tmp, 0);
   return ok;
 }
+
+#endif /* !NIX_WINDOWS */

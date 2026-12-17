@@ -1,6 +1,8 @@
 #include "app.h"
-#include <sys/prctl.h>
 #include <poll.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 
 static const char *workspace_target(char *path, bool directory) {
   char *src = path, *dst = path;
@@ -134,6 +136,8 @@ static int review_button(int row, bool last, int width, int height) {
 }
 
 bool approve(App *app, const char *proposal) {
+  if (web_mode)
+    return web_approve(proposal);
   if (app->debug_web) {
     for (const unsigned char *p = (const unsigned char *)proposal; *p; p++) {
       if (*p == '\n' || (*p >= 32 && *p < 127))
@@ -282,17 +286,31 @@ static const char *parse_command(char *line, Command *cmd) {
 
 static int run_command(Command *cmd, char *message, size_t size) {
   int p[2];
-  if (pipe2(p, O_CLOEXEC))
+  if (cloexec_pipe(p))
     return -1;
   pid_t owner = getpid(), pid = fork();
   if (!pid) {
+#if defined(__linux__)
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner || setsid() < 0 ||
         prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0))
       _exit(126);
-    int null = open("/dev/null", O_RDONLY);
-    if (null < 0 || dup2(null, 0) < 0 || dup2(p[1], 1) < 0 || dup2(p[1], 2) < 0 ||
-        close_range(3, ~0U, 0))
+#else
+    if (getppid() != owner || setsid() < 0)
       _exit(126);
+#endif
+    int null = open("/dev/null", O_RDONLY);
+    if (null < 0 || dup2(null, 0) < 0 || dup2(p[1], 1) < 0 || dup2(p[1], 2) < 0)
+      _exit(126);
+#if defined(__linux__)
+    if (close_range(3, ~0U, 0))
+      _exit(126);
+#else
+    long maxfd = sysconf(_SC_OPEN_MAX);
+    if (maxfd < 0 || maxfd > 65536)
+      maxfd = 65536;
+    for (int fd = 3; fd < maxfd; fd++)
+      close(fd);
+#endif
     const char *path = getenv("PATH");
     char *path_env = NULL;
     if (asprintf(&path_env, "PATH=%s", path ? path : "/usr/local/bin:/usr/bin:/bin") < 0)
@@ -306,8 +324,14 @@ static int run_command(Command *cmd, char *message, size_t size) {
     close(p[0]);
     return -1;
   }
-  fputs("\033[2J\033[HLOCAL COMMAND OUTPUT · Esc cancels · not sent to model\n", stdout);
-  fflush(stdout);
+  Buffer captured;
+  buf_init(&captured);
+  if (web_mode) {
+    web_command_log("", 0, false);
+  } else {
+    fputs("\033[2J\033[HLOCAL COMMAND OUTPUT · Esc cancels · not sent to model\n", stdout);
+    fflush(stdout);
+  }
   int status = 0;
   size_t seen = 0;
   bool cancelled = false, timed = false, eof = false;
@@ -317,8 +341,12 @@ static int run_command(Command *cmd, char *message, size_t size) {
       timed = true;
       break;
     }
+    if (web_mode && web_cancel) {
+      cancelled = true;
+      break;
+    }
     struct pollfd events[] = {{.fd = eof ? -1 : p[0], .events = POLLIN},
-                              {.fd = 0, .events = POLLIN}};
+                              {.fd = web_mode ? -1 : 0, .events = POLLIN}};
     int ready = poll(events, 2, 60);
     if (ready < 0) {
       if (errno == EINTR)
@@ -340,12 +368,23 @@ static int run_command(Command *cmd, char *message, size_t size) {
         eof = true;
       for (ssize_t i = 0; i < n && seen < 4096; i++, seen++) {
         int c = bytes[i];
-        if (c == '\n' || (c >= 32 && c < 127))
+        if (web_mode) {
+          if (c == '\n' || (c >= 32 && c < 127))
+            buf_append_c(&captured, (char)c);
+          else {
+            char escaped[8];
+            snprintf(escaped, sizeof escaped, "\\x%02X", c);
+            buf_append(&captured, escaped);
+          }
+        } else if (c == '\n' || (c >= 32 && c < 127))
           putchar(c);
         else
           printf("\\x%02X", c);
       }
-      fflush(stdout);
+      if (web_mode)
+        web_command_log(captured.data ? captured.data : "", captured.len, false);
+      else
+        fflush(stdout);
     }
     siginfo_t info = {0};
     if (waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid &&
@@ -364,9 +403,14 @@ static int run_command(Command *cmd, char *message, size_t size) {
     snprintf(message, size, "Command exited with status %d", WEXITSTATUS(status));
   else if (WIFSIGNALED(status))
     snprintf(message, size, "Command stopped by signal %d", WTERMSIG(status));
-  fputs("\nEnd of preview (max 4096 bytes). Press any key.", stdout);
-  fflush(stdout);
-  key();
+  if (web_mode) {
+    web_command_log(captured.data ? captured.data : "", captured.len, true);
+    buf_free(&captured);
+  } else {
+    fputs("\nEnd of preview (max 4096 bytes). Press any key.", stdout);
+    fflush(stdout);
+    key();
+  }
   return *message ? -1 : 0;
 }
 
@@ -397,20 +441,17 @@ static bool safe_text(const unsigned char *s, size_t n) {
 
 static const char *snapshot(int parent, const char *leaf, Buffer *out, unsigned first,
                             unsigned last) {
-  int pin = openat(parent, leaf, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+  int fd = openat(parent, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   struct stat st;
-  if (pin < 0)
+  if (fd < 0)
     return errno == ENOENT
                ? "File not found in selected workspace; use /files to check its name"
                : strerror(errno);
-  int fd = -1;
-  if (!fstat(pin, &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-      (first || st.st_size <= 32768)) {
-    char proc[64];
-    snprintf(proc, sizeof proc, "/proc/self/fd/%d", pin);
-    fd = open(proc, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+      (!first && st.st_size > 32768)) {
+    close(fd);
+    fd = -1;
   }
-  close(pin);
   if (fd < 0)
     return "Read requires a readable regular file, no links; for large files use path#L1-L80";
   unsigned lineno = 1;
@@ -624,7 +665,7 @@ bool agent_review(App *app) {
     if (payload.len)
       buf_append_n(&review, payload.data, payload.len);
   }
-  if (!approve(app, review.data)) {
+  if (!(web_mode ? web_approve(review.data) : approve(app, review.data))) {
     result = "Denied: no action taken";
     goto finish;
   }
@@ -639,25 +680,32 @@ bool agent_review(App *app) {
   else if (dir)
     rc = mkdirat(fd, leaf, 0700);
   else {
-    int out = openat(fd, ".", O_WRONLY | O_TMPFILE | O_CLOEXEC, 0600);
+    char temporary[64];
+    snprintf(temporary, sizeof temporary, ".nix-ai-%ld-%lld", (long)getpid(),
+             (long long)now_ms());
+    int out = openat(fd, temporary,
+                     O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (out >= 0) {
       size_t left = strlen(++nl);
+      const char *data = nl;
       while (left) {
-        ssize_t w = write(out, nl, left);
+        ssize_t w = write(out, data, left);
         if (w < 0 && errno == EINTR)
           continue;
         if (w <= 0)
           break;
         left -= (size_t)w;
-        nl += w;
+        data += w;
       }
-      if (!left) {
-        char source[48];
-        snprintf(source, sizeof source, "/proc/self/fd/%d", out);
-        rc = linkat(AT_FDCWD, source, fd, leaf, AT_SYMLINK_FOLLOW);
-      }
+      bool complete = !left && !fsync(out);
       int saved_errno = errno;
-      close(out);
+      if (close(out))
+        complete = false;
+      errno = saved_errno;
+      if (complete)
+        rc = linkat(fd, temporary, fd, leaf, 0);
+      saved_errno = errno;
+      unlinkat(fd, temporary, 0);
       errno = saved_errno;
     }
   }

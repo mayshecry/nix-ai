@@ -92,7 +92,9 @@ static bool reader_fill(Reader *r, App *app) {
                  "Ollama sent no data for 120 seconds; request stopped");
       return false;
     }
-    if (app && !app->debug_web) {
+    if (app && web_mode && web_cancel)
+      app->cancel = true;
+    if (app && !web_mode && !app->debug_web) {
       unsigned char key;
       if (read(STDIN_FILENO, &key, 1) == 1) {
         if (key == 3 || key == 4)
